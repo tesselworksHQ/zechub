@@ -6,7 +6,7 @@
 
 zecd is a shielded-first wallet server for Zcash, built on [librustzcash](https://github.com/zcash/librustzcash) and exposed through Bitcoin Core's JSON-RPC dialect. It gives developers and payment integrators a familiar, Bitcoin-compatible API for interacting with Zcash — while making Orchard (the most private pool) the default. Developed by [zec.rocks](https://zec.rocks), zecd is designed to replace `zcashd`'s wallet functionality in modern, cloud-native deployments.
 
-**Current version:** [0.10.0](https://github.com/zecrocks/zecd/releases/tag/v0.10.0) (November 24, 2026), with NU7 support. NU7 activated on Mainnet at block 3,543,405, and zecd 0.8.x and older build transactions that upgraded nodes reject, so every deployment needs 0.9.0 or later (see *Upgrading to 0.9 and 0.10* below). Install via `cargo install zecd`, the release binaries and Debian packages, or the official Docker image (`ghcr.io/zecrocks/zecd`). Documentation lives at [zecd.org](https://zecd.org), and Zellic has published a [security assessment](https://github.com/Zellic/publications/blob/master/zecd%20-%20Zellic%20Audit%20Report.pdf) of zecd.
+**Current version:** [0.11.0](https://github.com/zecrocks/zecd/releases/tag/v0.11.0) (December 23, 2026), with NU8 support. NU8 activated on Mainnet at block 3,685,000 on December 17, 2026, and zecd 0.10.0 and older build transactions that upgraded nodes reject, so every Mainnet wallet needs 0.11.0 to send, next to Zebra 8.0.0 or Zakura 1.10.0 or later (see *Upgrading to 0.11 (NU8)* below). Install via `cargo install zecd`, the release binaries and Debian packages, or the official Docker image (`ghcr.io/zecrocks/zecd`). Documentation lives at [zecd.org](https://zecd.org), and Zellic has published a [security assessment](https://github.com/Zellic/publications/blob/master/zecd%20-%20Zellic%20Audit%20Report.pdf) of zecd.
 
 ---
 
@@ -70,6 +70,8 @@ Privacy policy is configurable per call or globally in `[spend] privacy_policy`:
 | `AllowRevealedAmounts` | Permits cross-pool sends (Sapling↔Orchard) but rejects transparent recipients |
 | `FullPrivacy` | Only fully-shielded sends within one pool; rejects transparent recipients and cross-pool |
 | `AllowFullyTransparent` | Also permits t→t sends funded from transparent UTXOs |
+
+Since NU8 (zecd 0.11.0), a transaction with Sapling outputs spends only Sapling funds: an Orchard-funded send to a Sapling address fails with `-4` instead of crossing pools, and a newly issued default address leaves out its Sapling receiver where an Orchard one is available.
 
 ### Bitcoin Core RPC Compatibility
 
@@ -186,6 +188,16 @@ Funds are recoverable from **the mnemonic alone**. Everything else is a cache.
 
 ---
 
+## Upgrading to 0.11 (NU8)
+
+NU8 activated on Mainnet at block 3,685,000 on December 17, 2026 (testnet: block 4,726,000). From that block, transactions must commit to the NU8 consensus branch ID (`0x42e13092`), which zecd 0.10.0 and older don't use, so upgraded nodes reject what they build. Every Mainnet wallet needs 0.11.0. The [0.11.0 release notes](https://github.com/zecrocks/zecd/blob/main/CHANGELOG.md) list what to check first:
+
+- **Upgrade the node too:** Zebra 8.0.0 or Zakura 1.10.0 or later. Older nodes (Zebra 7.x, Zebra 8.0.0-rc.1, Zakura 1.9 and earlier) fell off the chain at activation, and zecd refuses them.
+- **The wallet database migrates on first start, and 0.10.0 can't open the result.** The migration of a large existing wallet has not been timed, so copy the wallet directory first if you might need to go back.
+- **`z_mergetoaddress` merges Sapling and Orchard-side notes in separate rounds**, because one transaction can no longer spend both. Repeated calls still end with one note.
+- **Wallets with an older birthday sync again.** 0.11.0 fixes a `SubtreeDiscontinuity` error that stopped restores and watch-only imports from before about NU6.3; a stuck wallet continues on its first start, with no rescan.
+- No configuration key, RPC or response shape changed. Building from source still needs Rust 1.97.
+
 ## Upgrading to 0.9 and 0.10
 
 NU7 activated on Mainnet at block 3,543,405 (testnet: block 4,465,026). From then on, transactions must commit to the NU7 consensus branch ID, which zecd 0.8.x and older don't use, so upgraded nodes reject what they build. Every deployment needs 0.9.0 and a node that follows NU7 (Zebra 7.0.0 or Zakura 1.7.0, or later). The [0.9.0 release notes](https://github.com/zecrocks/zecd/blob/main/CHANGELOG.md) list what to check first:
@@ -234,9 +246,9 @@ Developers migrating from Bitcoin or zcashd tooling should be aware of these int
 
 ## Quick Start
 
-**Prerequisites:** Zebra 7.0.0 or later (or Zakura 1.7.0 or later) running locally with `rpc.listen_addr = 127.0.0.1:18234` (testnet); older nodes don't follow NU7. Each Zebra and Zakura release also stops at its own end-of-support height, so keep the node on a current release. Without a local node, set `[backend] server` to a lightwalletd instead (light mode, see Architecture).
+**Prerequisites:** Zebra 8.0.0 or later (or Zakura 1.10.0 or later) running locally with `rpc.listen_addr = 127.0.0.1:18234` (testnet); older nodes don't follow NU8. Each Zebra and Zakura release also stops at its own end-of-support height, so keep the node on a current release. Without a local node, set `[backend] server` to a lightwalletd instead (light mode, see Architecture).
 
-Install from crates.io (building 0.10.0 needs Rust 1.97 or later):
+Install from crates.io (building 0.11.0 needs Rust 1.97 or later):
 
 ```sh
 cargo install zecd
@@ -304,7 +316,7 @@ zecd --datadir ./data init --restore --birthday 2500000
 |--|--------|-------|------|
 | Role | Full node + wallet | Indexer (replaces lightwalletd) | Wallet server only |
 | Language | C++ | Rust | Rust |
-| Status | Deprecated | Active | Active (v0.10.0, Nov 2026) |
+| Status | Deprecated | Active | Active (v0.11.0, Dec 2026) |
 | Default pool | Transparent | N/A | Orchard (shielded) |
 | RPC dialect | zcashd-specific | gRPC (lightwalletd) | Bitcoin Core JSON-RPC |
 | Requires full node | Yes (self) | Zebra or zcashd | Zebra or Zakura (or a lightwalletd server, in light mode) |
