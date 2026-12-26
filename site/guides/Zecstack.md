@@ -6,13 +6,13 @@
 
 [zecstack](https://github.com/zcashlabs/zecstack) is [Zcash Labs](/zcash-organizations/zcash-labs)' Helm chart for running a Zcash light wallet server on Kubernetes, published under the MIT licence. It deploys [ztreamer](https://github.com/zcashlabs/ztreamer), Zcash Labs' Rust indexer and light wallet server (the software behind the public fastz.cash network, see [Lightwallet Nodes](/zcash-tech/lightwallet-nodes)), together with a [Zakura](/zcash-tech/zakura-node) full node. Optional parts add Wallet PIR, snapshot restore, TLS through Traefik and cert-manager, failover between regions, and Prometheus and Grafana monitoring.
 
-This page follows chart **0.24.0**, the first tagged release (December 2, 2026), and notes where the main branch has moved on. The chart's [README](https://github.com/zcashlabs/zecstack/blob/main/README.md) and [`values.yaml`](https://github.com/zcashlabs/zecstack/blob/main/charts/zecstack/values.yaml) are the reference.
+This page follows chart **0.27.0** (December 14, 2026). The first tagged release was 0.24.0 (December 2, 2026). The chart's [README](https://github.com/zcashlabs/zecstack/blob/main/README.md) and [`values.yaml`](https://github.com/zcashlabs/zecstack/blob/main/charts/zecstack/values.yaml) are the reference.
 
 ## TL;DR
 
 * **One Helm release per region.** Each release serves wallets over lightwalletd's `CompactTxStreamer` gRPC on port 443, plus a `/health` route for load balancers.
-* **Zakura runs inside ztreamer by default** (`mode: direct`), so the Zakura version is the one compiled into your ztreamer build. **The ztreamer v0.2.0 tag embeds Zakura 1.8.9, which stops running after block 3,643,309** (early December 2026). Build ztreamer from a commit that embeds Zakura 1.9.0 or later. See [Keep Zakura inside its support window](#keep-zakura-inside-its-support-window).
-* **You build the ztreamer image yourself.** There is no public ztreamer image: build it from the ztreamer repository's Dockerfile, push it to your registry and pin a digest in `image.ref`.
+* **Zakura runs inside ztreamer by default** (`mode: direct`), so the Zakura version is the one compiled into your ztreamer image. **Chart 0.27.0's default image (ztreamer v0.4.4) embeds Zakura 1.10.0, which stops running after block 3,728,739** (around December 29, 2026). Zakura 1.11.0 is supported until block 3,752,904 (around January 4, 2027), so watch for a ztreamer image and chart that move to it. See [Keep Zakura inside its support window](#keep-zakura-inside-its-support-window).
+* **The chart pins an official ztreamer image.** Since 0.25.0 the default `image.ref` is a multi-arch (amd64 and arm64) image from `ghcr.io/zcashlabs/ztreamer`, pinned by digest. You can still build your own from the ztreamer Dockerfile.
 * **Plan for 4 vCPU, 8 GiB RAM and 1 TiB NVMe** for a full Mainnet region. An index-only region that borrows another region's node needs about 40 GiB.
 * **Logs are minimal by default** (`warn` level, no client IPs, no request parameters), and nothing ships logs off the host.
 
@@ -46,17 +46,17 @@ On NixOS without Kubernetes, [zcash.nix](/guides/zcash-nixos) also packages ztre
 
 * **Kubernetes 1.28 or later with Traefik.** k3s ships Traefik and the `local-path` storage class. On other clusters, set `storage.className` to an SSD or NVMe class.
 * **cert-manager** in the cluster, and a DNS `A`/`AAAA` record for your host name, unless you set `ingress.enabled: false` for private use.
-* **A ztreamer image** built from the [ztreamer Dockerfile](https://github.com/zcashlabs/ztreamer) and pushed to a registry you control. Pin it by digest in `image.ref`.
-* **A Zakura image only in `remote` mode.** Official images are on Docker Hub as [`zakuracore/zakura`](https://hub.docker.com/r/zakuracore/zakura/tags). Pin a tag or digest in `zakura.image.ref`.
+* **A ztreamer image.** The chart's default `image.ref` (since 0.25.0) is the official `ghcr.io/zcashlabs/ztreamer` image, pinned by digest. To use your own build from the [ztreamer Dockerfile](https://github.com/zcashlabs/ztreamer), push it to a registry you control and pin its digest in `image.ref`.
+* **A Zakura image only in `remote` mode.** Official images are on Docker Hub as [`zakuracore/zakura`](https://hub.docker.com/r/zakuracore/zakura/tags). The 0.27.0 default is `zakuracore/zakura:1.10.0`, pinned by digest in `zakura.image.ref`.
 
 ## Install
 
-1. Copy [`examples/single-node.yaml`](https://github.com/zcashlabs/zecstack/blob/main/examples/single-node.yaml) to `my-values.yaml`. Set `image.ref` and `host`, and optionally `acme.email`.
+1. Copy [`examples/single-node.yaml`](https://github.com/zcashlabs/zecstack/blob/main/examples/single-node.yaml) to `my-values.yaml`. Set `host`, optionally `acme.email`, and `image.ref` only if you use your own ztreamer build.
 2. Install the chart. Keep `acme.environment: staging` for the first install, so a configuration mistake does not use up Let's Encrypt's production rate limit:
 
    ```sh
    helm upgrade --install zecstack oci://ghcr.io/zcashlabs/charts/zecstack \
-     --version 0.24.0 \
+     --version 0.27.0 \
      -n zecstack --create-namespace \
      -f my-values.yaml
    ```
@@ -94,15 +94,16 @@ Each Zakura release has a last supported Mainnet height, written into its code, 
 | ztreamer build | Embedded Zakura | Stops after block |
 |:--|:--|:--|
 | v0.2.0 tag (November 18, 2026) | 1.8.9 | 3,643,309 |
-| main branch, early December 2026 | 1.9.0 | 3,660,343 |
+| v0.3.0, chart 0.25.0 and 0.26.0 default | 1.9.0 | 3,660,343 |
+| v0.4.4, chart 0.27.0 default | 1.10.0 | 3,728,739 |
 
-Mainnet produced about 3,440 blocks a day in early December 2026 (75-second blocks would give 1,152), so these heights arrive sooner than older estimates suggest. On December 3, 2026 the chain was near block 3,638,000: about a day and a half before the 1.8.9 limit, and about a week before the 1.9.0 limit.
+NU8 activated at block 3,685,000 on December 17, 2026, and Zakura 1.10.0 is the first release that follows it, so a build that embeds 1.9.x can't serve Mainnet any more. Mainnet produces about 3,456 blocks a day (25-second blocks since NU7). On December 26, 2026 the chain was near block 3,718,000, about three days before the 1.10.0 limit. [Zakura 1.11.0](https://github.com/zakura-core/zakura/releases/tag/v1.11.0) (December 23, 2026) is supported until block 3,752,904.
 
 What to do:
 
 * Check which Zakura version your ztreamer build embeds: the `zakurad` line in ztreamer's [`Cargo.toml`](https://github.com/zcashlabs/ztreamer/blob/main/Cargo.toml).
 * Watch the [Zakura releases](https://github.com/zakura-core/zakura/releases). A node logs "Your Zakura release is too old and it will stop running" about three days before its limit.
-* Rebuild ztreamer when it moves to a new Zakura release, then update `image.ref`.
+* Upgrade the chart (or `image.ref`) when ztreamer moves to a new Zakura release, or rebuild your own image.
 * In `remote` mode Zakura is a separate image, so you update `zakura.image.ref` on its own.
 
 ## Deployment modes
@@ -110,6 +111,8 @@ What to do:
 * **`direct` (default):** one pod runs ztreamer with Zakura embedded, on one volume.
 * **`remote`:** ztreamer and Zakura run as separate StatefulSets, which you can schedule on different machines. ztreamer gets its index from `remote.replicateFrom`: a signed snapshot base URL, or another ztreamer's gRPC listener (`host:9067`).
 * **Index-only region:** a smaller server runs only ztreamer and uses the Zakura node of another release in the same namespace. In the source release, list the client in `nodeRpc.clients`. In the new release, set `mode: remote` and `remote.node.release`. The shared node RPC runs without cookie authentication, because Zakura makes a new cookie on every restart. It offers only Zakura's restricted method set, and a `NetworkPolicy` admits only the listed ztreamer pods.
+
+**Post-quantum compact data (0.27.0, opt-in):** `pqCompactSupport: true` starts ztreamer with `--pq-compact-support`, so it serves `CompactTx.pqVin` and `pqVout` in `GetBlock`, `GetBlockRange` and `GetMempoolTx` and reports `pqCompactSupport` in `GetLightdInfo`. It is off by default.
 
 To move a `remote` release to `direct` mode without copying the chain, point `zakura.storage.existingClaim` at the old Zakura volume.
 
@@ -120,7 +123,7 @@ Install one release per region. Each region answers on its own host name and on 
 * **`failover.enabled`:** when the local ztreamer is not ready, Traefik sends wallet gRPC to a ready ztreamer in another region, and `/health` returns `503` so GeoDNS drops the node. Traefik must allow ExternalName services (`providers.kubernetesCRD.allowExternalNameServices: true`).
 * **`freshness.enabled`:** ztreamer reports itself unhealthy when the newest block it serves is older than `freshness.maxTipAge` (300 seconds by default) or it cannot reach Zakura.
 * **`acme.solver: cloudflare`:** DNS-01 certificates through the Cloudflare API, for a name that several regions share. The token goes in a Kubernetes Secret.
-* **Drain on shutdown (main branch, after 0.24.0):** with failover on, ztreamer waits `failover.drainSeconds` (10 by default) before it stops, so Traefik can move traffic first. This uses a native `preStop` sleep and needs Kubernetes 1.29. Set it to `0` on 1.28.
+* **Drain on shutdown (since 0.25.0):** with failover on, ztreamer waits `failover.drainSeconds` (10 by default) before it stops, so Traefik can move traffic first. This uses a native `preStop` sleep and needs Kubernetes 1.29. Set it to `0` on 1.28.
 
 ## Snapshot restore
 
@@ -133,11 +136,11 @@ The two kinds of snapshot are not checked the same way. Zakura state archives ar
 
 ## Wallet PIR
 
-[Private Information Retrieval](/zcash-tech/private-information-retrieval) lets a wallet fetch records without the server learning which ones it asked for. In zecstack, one region runs the PIR services: a publisher next to Zakura and the query pods. The other regions forward PIR routes to it (`walletPir.remote.release`). The PIR image is also one you build and pin yourself. See [`examples/wallet-pir.yaml`](https://github.com/zcashlabs/zecstack/blob/main/examples/wallet-pir.yaml).
+[Private Information Retrieval](/zcash-tech/private-information-retrieval) lets a wallet fetch records without the server learning which ones it asked for. In zecstack, one region runs the PIR services: a publisher next to Zakura and the query pods. The other regions forward PIR routes to it (`walletPir.remote.release`). The chart sets no default PIR image (`walletPir.image.ref` is empty), so you build and pin one yourself. See [`examples/wallet-pir.yaml`](https://github.com/zcashlabs/zecstack/blob/main/examples/wallet-pir.yaml).
 
 ## Monitoring
 
-A separate release with `backend.enabled: false` runs Prometheus, Grafana and Alertmanager for every region (see [`examples/monitoring.yaml`](https://github.com/zcashlabs/zecstack/blob/main/examples/monitoring.yaml)). Each region sets `monitoring.scrapedBy` to that release. Six dashboards cover the overview (with a map of regions), wallet traffic, Zakura, ztreamer, PIR, and hosts and pods. Alerts go to Slack through a webhook URL kept in a Secret. Prometheus and Grafana stay private to the cluster.
+A separate release with `backend.enabled: false` runs Prometheus, Grafana and Alertmanager for every region (see [`examples/monitoring.yaml`](https://github.com/zcashlabs/zecstack/blob/main/examples/monitoring.yaml)). Each region sets `monitoring.scrapedBy` to that release. Six dashboards cover the overview (with a map of regions), wallet traffic, Zakura, ztreamer, PIR, and hosts and pods. Alerts go to Slack through a webhook URL kept in a Secret; since 0.25.0 they include host clock sync and drift alerts. Since 0.26.0, `monitoring.testnetRegions` scrapes Testnet releases under a separate job, so their metrics never mix with Mainnet panels. Prometheus and Grafana stay private to the cluster.
 
 ## Privacy and security
 
