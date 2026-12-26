@@ -2,12 +2,12 @@
 
 `zero-indexer` is an attested front end for Zcash light-wallet indexers, built by Shielded Labs. A small router called the **shim** runs in front of an existing lightwalletd or Zaino server, inside an attested enclave. It takes privacy-sensitive transactions, such as Orchard-to-Ironwood migrations, off the normal path and hands them to a **hub**, which publishes them in batches. The operator's own indexer never receives those transactions on the wallet's connection.
 
-> **Early software.** Version 0.1.0 came out on November 20, 2026. Its README says that today each batch holds **one** transaction, so against the operator, the cloud host and the wallet's ISP the anonymity set is one. Several parts are still to be built (see [Status](#status)). Read what it does *not* protect before you rely on it.
+> **Early software.** Version 0.1.0 came out on November 20, 2026, and the current release is [0.3.0](https://github.com/ShieldedLabs/zero-indexer/releases/tag/v0.3.0) (December 15, 2026), with NU8 support. Its README says that today each batch holds **one** transaction, so against the operator, the cloud host and the wallet's ISP the anonymity set is one. Several parts are still to be built (see [Status](#status)). Read what it does *not* protect before you rely on it.
 
 ## TL;DR
 
 * A light wallet's server sees the wallet's **IP address** and the **time** of every request. A transaction that moves funds between pools shows its **amount** on chain. Put together, a server operator can tie an IP address to an amount.
-* `zero-indexer` puts a shim in front of the indexer. The shim diverts Orchard-touching transactions and transparent-only spends to a hub, which publishes them every 60 blocks (about 25 minutes), shuffled.
+* `zero-indexer` puts a shim in front of the indexer. The shim diverts Orchard-touching transactions, Sapling transactions (since 0.2.0) and transparent-only spends to a hub, which publishes them every 60 blocks (about 25 minutes), shuffled.
 * Wallets need **no changes**: they keep speaking the normal light-wallet protocol ([ZIP 307](https://zips.z.cash/zip-0307)). Wallet developers should follow [ZIP 318](https://zips.z.cash/zip-0318) for anchors and expiry heights.
 * The shim and hub run in **AWS Nitro Enclaves** through Caution, with reproducible builds that anyone can check against the live attestation. The shim-to-hub hop can go over the [Nym](/privacy-tools/nym-zcash-anonymity) mixnet.
 * It does not hide normal sync traffic, and at a batch size of one it does not yet give batching anonymity.
@@ -30,10 +30,12 @@ The [Ironwood](/zcash-tech/ironwood) migration makes this urgent. Since NU6.3 (J
 **What gets diverted.** The shim looks only at which pools a transaction touches, never at amounts or destinations:
 
 ```text
-divert(tx) := is_orchard_touching(tx) || is_transparent_only_spend(tx)
+divert(tx) := is_orchard_touching(tx) || is_divertible_sapling(tx) || is_divertible_transparent(tx)
 ```
 
-With a hub configured, migrations, transparent-only spends, `GetTransaction` lookups and any `SendTransaction` the shim can't parse skip the operator's indexer, as long as someone else runs the hub's indexers. All other requests pass through as before.
+Sapling was added in 0.2.0 because a Sapling spend, like an Orchard one, comes from a legacy pool and identifies the sender. A Sapling transaction too large for its hub lane, or a transparent-only spend too large for the hub frame, passes through to the indexer. Since 0.3.0 the shim and hub parse NU8 (version 7) transactions, a post-quantum transparent input (ZIP 273) counts as a transparent input, and from NU8 the hub refuses a transaction that pays into the Sapling pool (ZIP 219).
+
+With a hub configured, migrations, transparent-only spends and `GetTransaction` lookups skip the operator's indexer (since 0.3.0 the shim refuses a `SendTransaction` it can't parse instead of diverting it), as long as someone else runs the hub's indexers. All other requests pass through as before.
 
 **Batching.** The hub flushes every 60 blocks (about 25 minutes at NU7's block time), by block height, and also at shutdown. It deliberately has no "flush when the queue has N transactions" trigger, because an attacker could flood the queue to isolate one target. It only accepts a migration that will still be valid after the next flush, and it caps each lane's share so that each batch fits in one block.
 
@@ -46,7 +48,7 @@ The project's README and [threat model](https://github.com/ShieldedLabs/zero-ind
 **Protected (with a hub configured)**
 - The peer-to-peer network sees the hub's node as the origin of a diverted transaction, not the indexer the wallet used.
 - Diverted transactions and lookups for them skip the operator's indexer.
-- The wallet's TLS key stays inside the enclave, so the cloud host only carries ciphertext.
+- The wallet's TLS key stays inside the enclave, so the cloud host only carries ciphertext. Since 0.2.0 the shim and hub speak TLS 1.3 only, with hybrid post-quantum key exchange (X25519MLKEM768) first, so wallets and indexers that only support TLS 1.2 can't connect.
 
 **Still exposed**
 - At a batch size of one, the cloud host and the wallet's ISP can link a wallet's IP address to its transaction, and the operator can link the wallet itself to it.
@@ -58,7 +60,7 @@ The project's README and [threat model](https://github.com/ShieldedLabs/zero-ind
 
 ## Status
 
-As of the 0.1.0 release and the repository on December 3, 2026:
+As of the 0.3.0 release (December 15, 2026):
 
 | Deployed | Still to be built |
 |:--|:--|
@@ -66,6 +68,7 @@ As of the 0.1.0 release and the repository on December 3, 2026:
 | The hub's queue and flush, and `GetTransaction` at the hub | Encryption to the hub's key on the clearnet hop |
 | Attested Nitro enclaves with TLS inside (since August 1, 2026; first third-party operator August 10) | The keymaker quorum and consortium governance |
 | Nym transport on the public mixnet (since August 14, 2026) | Confirmation tracking, and holding a migration across requests |
+| Replication across hubs (partly built) | |
 
 On August 11, 2026 a real Orchard-to-Ironwood migration went through the whole stack on mainnet over the clearnet hop, and the operator's indexer never saw it on the wallet's connection. Batching anonymity and a production migration over Nym have not been observed yet.
 
@@ -78,7 +81,7 @@ Nothing changes in your wallet. Whether you benefit depends on whether the serve
 ## For wallet developers
 
 - Pick anchors and expiry heights that line up within a migration epoch, as [ZIP 318](https://zips.z.cash/zip-0318) describes. A transaction using the newest anchor is dated by it, which makes it easy to pick out of a batch.
-- Stamp an expiry of **120 blocks or more**. The hub's schedule on `main` follows the NU7 default expiry from ZIP 218; the CHANGELOG still lists this change as unreleased.
+- Stamp an expiry of **120 blocks or more**, the NU7 default expiry from ZIP 218 that the hub's schedule follows since 0.1.1.
 - The hub may hold a diverted transaction for up to about 25 minutes.
 - Over Nym, the shim reports success before the hub confirms it has the transaction, so a migration can fail silently. If a migration doesn't confirm, send it again: the hub drops duplicates and answers `rejected` for a transaction that's already mined. Otherwise the notes stay locked until the transaction expires.
 
@@ -86,13 +89,13 @@ Nothing changes in your wallet. Whether you benefit depends on whether the serve
 
 The shim goes behind your existing public URL, in front of your existing lightwalletd or Zaino, which stays as it is. You need a Caution account (access code required), an empty public git repository for the app source that auditors rebuild, your indexer reachable at a literal `IPv4:port` over TLS, and a DNS name you control. Shielded Labs gives you the hub's address. The full steps are in the [operator runbook](https://github.com/ShieldedLabs/zero-indexer/blob/main/shim/deploy/caution/OPERATORS.md).
 
-The shim only diverts when a hub is set (`--hub` for clearnet or `--hub-nym` for Nym). Without one it forwards every send to your indexer. The project advises against bring-your-own-cloud mode, because then the operator also runs the parent host.
+The shim only diverts when a hub is set (`--hub` for clearnet or `--hub-nym` for Nym). Without one it forwards every send to your indexer. Upgrade your shim after the Shielded Labs hub runs the same release, and run Zebra 8.0.0 or later on the indexer behind the shim: Zebra 7 stopped at block 3,684,728, shortly before NU8 at block 3,685,000 (0.3.0 upgrade notes). The project advises against bring-your-own-cloud mode, because then the operator also runs the parent host.
 
 ## For auditors
 
 Anyone can check a live endpoint while treating its operator as untrusted, using the project's [five audit steps](https://github.com/ShieldedLabs/zero-indexer/blob/main/AUDITING.md): reproduce the binary, verify the enclave attestation (all three PCRs), re-assemble the app and diff it, check each published parameter (diversion on, and the hub's indexers run by a different operator than the shim's), and resolve the domain.
 
-The repository also has a Quint model of the protocol checked in CI, `cargo vet` on each pull request, and a [review status](https://github.com/ShieldedLabs/zero-indexer/blob/main/REVIEW_STATUS.md) page for a security review by Taylor Hornby (42 high and medium findings, 27 fixed or mitigated when the README was last updated on November 23, 2026).
+The repository also has a Quint model of the protocol checked in CI, `cargo vet` on each pull request, and a [review status](https://github.com/ShieldedLabs/zero-indexer/blob/main/REVIEW_STATUS.md) page for a security review by Taylor Hornby (42 high and medium findings, 33 fixed or mitigated as of the 0.3.0 README).
 
 ## Compared with ZODL's private servers
 
@@ -116,6 +119,6 @@ ZODL's wallet takes a different route to the same problem: it sends **every** re
 
 ## Sources
 
-- [ShieldedLabs/zero-indexer](https://github.com/ShieldedLabs/zero-indexer): README, CHANGELOG, AUDITING.md, PWS-COMPARISON.md (main branch, December 3, 2026)
-- [Release v0.1.0](https://github.com/ShieldedLabs/zero-indexer/releases/tag/v0.1.0) (November 20, 2026)
+- [ShieldedLabs/zero-indexer](https://github.com/ShieldedLabs/zero-indexer): README, CHANGELOG, AUDITING.md, PWS-COMPARISON.md (main branch, December 3, 2026; README and CHANGELOG rechecked at v0.3.0 on December 26, 2026)
+- [Release v0.1.0](https://github.com/ShieldedLabs/zero-indexer/releases/tag/v0.1.0) (November 20, 2026) and [release v0.3.0](https://github.com/ShieldedLabs/zero-indexer/releases/tag/v0.3.0) (December 15, 2026)
 - [ZIP 307: Light Client Protocol](https://zips.z.cash/zip-0307) and [ZIP 318: Orchard to Ironwood Migration](https://zips.z.cash/zip-0318)
